@@ -12,7 +12,7 @@ public class BuildingManager : MonoBehaviour
     public LayerMask buildingLayer;
     public GameObject gridHighlightPrefab;
 
-    private BuildingData currentBuildingData;
+    private BuildingData currentBuildingData; // ScriptableObject for UI data
     private GameObject ghostObject;
     private GameObject activeGrid;
     private Transform ghostEntrance;
@@ -34,6 +34,7 @@ public class BuildingManager : MonoBehaviour
         {
             UpdatePlacement();
 
+            // Rotate building 90 degrees with 'R'
             if (Keyboard.current.rKey.wasPressedThisFrame)
             {
                 currentRotation += 90f;
@@ -54,6 +55,7 @@ public class BuildingManager : MonoBehaviour
         ghostObject = Instantiate(data.prefab);
         ghostObject.transform.rotation = Quaternion.Euler(0, currentRotation, 0);
 
+        // 1. Calculate Y-Offset so the building sits perfectly on the ground
         yOffset = 0f;
         Renderer[] renderers = ghostObject.GetComponentsInChildren<Renderer>();
         if (renderers.Length > 0)
@@ -63,6 +65,7 @@ public class BuildingManager : MonoBehaviour
             yOffset = -bounds.min.y;
         }
 
+        // 2. Find the "entrance" child object dynamically
         ghostEntrance = null;
         Transform[] allChildren = ghostObject.GetComponentsInChildren<Transform>(true);
         foreach (Transform child in allChildren)
@@ -74,6 +77,7 @@ public class BuildingManager : MonoBehaviour
             }
         }
 
+        // 3. Spawn the Grid Highlight
         if (gridHighlightPrefab != null)
         {
             activeGrid = Instantiate(gridHighlightPrefab);
@@ -87,18 +91,23 @@ public class BuildingManager : MonoBehaviour
             gridRend.material.mainTextureOffset = new Vector2(0.5f, 0.5f);
         }
 
+        // 4. Disable colliders and logic on the ghost
         Collider[] colliders = ghostObject.GetComponentsInChildren<Collider>();
         foreach (Collider col in colliders) col.enabled = false;
 
         Woodcutter woodcutterScript = ghostObject.GetComponentInChildren<Woodcutter>();
         if (woodcutterScript != null) woodcutterScript.enabled = false;
 
-        CitizenSpawnerBuilding spawnerScript = ghostObject.GetComponentInChildren<CitizenSpawnerBuilding>();
-        if (spawnerScript != null) spawnerScript.enabled = false;
+        CitizenSpawnerBuilding citizenSpawner = ghostObject.GetComponentInChildren<CitizenSpawnerBuilding>();
+        if (citizenSpawner != null) citizenSpawner.enabled = false;
+
+        PlayerUnitSpawnerBuilding unitSpawner = ghostObject.GetComponentInChildren<PlayerUnitSpawnerBuilding>();
+        if (unitSpawner != null) unitSpawner.enabled = false;
 
         Housing housingScript = ghostObject.GetComponentInChildren<Housing>();
         if (housingScript != null) housingScript.enabled = false;
 
+        // 5. Make the ghost transparent/green
         foreach (Renderer rend in renderers)
         {
             if (activeGrid != null && rend.gameObject == activeGrid) continue;
@@ -125,13 +134,14 @@ public class BuildingManager : MonoBehaviour
     {
         Vector3 mousePos = GridManager.Instance.GetMouseWorldPosition();
 
-        // USE ROTATED SIZE FOR SNAPPING
+        // Use rotated size for perfect snapping
         int2 effectiveSize = GetRotatedSize(currentBuildingData.size, currentRotation);
         Vector3 snappedPos = GridManager.Instance.SnapToGrid(mousePos, new Vector2Int(effectiveSize.x, effectiveSize.y));
 
         snappedPos.y += yOffset;
         ghostObject.transform.position = snappedPos;
 
+        // Make the grid follow the mouse
         if (activeGrid != null)
         {
             activeGrid.transform.position = new Vector3(snappedPos.x, 0.02f, snappedPos.z);
@@ -139,6 +149,7 @@ public class BuildingManager : MonoBehaviour
 
         bool canPlace = CheckPlacementValidity(snappedPos);
 
+        // Change Ghost Color
         Renderer[] renderers = ghostObject.GetComponentsInChildren<Renderer>();
         Color ghostColor = canPlace ? new Color(0, 1, 0, 0.5f) : new Color(1, 0, 0, 0.5f);
 
@@ -160,7 +171,7 @@ public class BuildingManager : MonoBehaviour
 
     private bool CheckPlacementValidity(Vector3 position)
     {
-        // USE ROTATED SIZE FOR GRID CHECK
+        // 1. ECS GRID CHECK (Checks for solid buildings using the ECS Grid)
         int2 effectiveSize = GetRotatedSize(currentBuildingData.size, currentRotation);
 
         if (!GridMath.CanPlace(entityManager, position, effectiveSize))
@@ -168,6 +179,25 @@ public class BuildingManager : MonoBehaviour
             return false;
         }
 
+        // 2. PHYSICS FOOTPRINT CHECK (Catches entrance triggers)
+        Vector3 center = new Vector3(position.x, 0.5f, position.z);
+        Vector3 halfExtents = new Vector3(effectiveSize.x / 2f - 0.05f, 0.5f, effectiveSize.y / 2f - 0.05f);
+
+        Collider[] footprintColliders = Physics.OverlapBox(
+            center, halfExtents, ghostObject.transform.rotation,
+            buildingLayer, QueryTriggerInteraction.Collide
+        );
+
+        foreach (var col in footprintColliders)
+        {
+            if (col.gameObject == ghostObject || col.transform.IsChildOf(ghostObject.transform)) continue;
+
+            // If our new building's body overlaps ANYTHING on the Building layer 
+            // (whether it's a solid building or an invisible entrance trigger), we block it!
+            return false;
+        }
+
+        // 3. ENTRANCE CHECK (Make sure OUR door isn't blocked by a solid wall)
         if (ghostEntrance != null)
         {
             Vector3 entranceCheckPos = ghostEntrance.position;
@@ -182,6 +212,8 @@ public class BuildingManager : MonoBehaviour
             foreach (var col in entranceColliders)
             {
                 if (col.gameObject == ghostObject || col.transform.IsChildOf(ghostObject.transform)) continue;
+
+                // If our door touches a solid building, block it.
                 if (!col.isTrigger) return false;
             }
         }
@@ -193,10 +225,11 @@ public class BuildingManager : MonoBehaviour
     {
         ResourceManager.Instance.SpendResource(currentBuildingData.costType, currentBuildingData.costAmount);
 
-        // USE ROTATED SIZE FOR OCCUPYING GRID
+        // 1. OCCUPY ECS GRID
         int2 effectiveSize = GetRotatedSize(currentBuildingData.size, currentRotation);
         GridMath.OccupyGrid(entityManager, position, effectiveSize, true);
 
+        // Trigger Flow Field Update
         var gridQuery = entityManager.CreateEntityQuery(typeof(GridData));
         if (!gridQuery.IsEmpty)
         {
@@ -204,6 +237,7 @@ public class BuildingManager : MonoBehaviour
             entityManager.AddComponent<NeedsFlowFieldUpdate>(gridEntity);
         }
 
+        // 2. SPAWN VISUAL GAMEOBJECT
         position.y += yOffset;
         GameObject actualBuilding = Instantiate(currentBuildingData.prefab, position, ghostObject.transform.rotation);
 
@@ -212,12 +246,17 @@ public class BuildingManager : MonoBehaviour
         Renderer[] renderers = actualBuilding.GetComponentsInChildren<Renderer>();
         foreach (Renderer rend in renderers) rend.material.color = Color.white;
 
+        // 3. INITIALIZE GAMEOBJECT SCRIPTS
         Housing housing = actualBuilding.GetComponentInChildren<Housing>();
         if (housing != null) housing.Initialize();
 
-        CitizenSpawnerBuilding spawner = actualBuilding.GetComponentInChildren<CitizenSpawnerBuilding>();
-        if (spawner != null) spawner.Initialize();
+        CitizenSpawnerBuilding citizenSpawner = actualBuilding.GetComponentInChildren<CitizenSpawnerBuilding>();
+        if (citizenSpawner != null) citizenSpawner.Initialize();
 
+        PlayerUnitSpawnerBuilding unitSpawner = actualBuilding.GetComponentInChildren<PlayerUnitSpawnerBuilding>();
+        if (unitSpawner != null) unitSpawner.Initialize();
+
+        // 4. SPAWN ECS ENTITY (For Flow Field / Pathfinding)
         var prefabQuery = entityManager.CreateEntityQuery(typeof(BuildingGridData), typeof(Prefab));
         var prefabEntities = prefabQuery.ToEntityArray(Unity.Collections.Allocator.Temp);
 
@@ -235,7 +274,6 @@ public class BuildingManager : MonoBehaviour
             var bData = entityManager.GetComponentData<BuildingGridData>(buildingEntity);
             var grid = gridQuery.GetSingleton<GridData>();
 
-            // Set the ECS data to the effective (rotated) size
             bData.GridOrigin = GridMath.WorldToGrid(position, effectiveSize, grid);
             bData.Size = effectiveSize;
             entityManager.SetComponentData(buildingEntity, bData);
@@ -262,6 +300,38 @@ public class BuildingManager : MonoBehaviour
         foreach (Transform child in obj.transform)
         {
             SetLayerRecursively(child.gameObject, newLayer);
+        }
+    }
+
+    // --- DEBUGGING GIZMOS ---
+    private void OnDrawGizmos()
+    {
+        if (isPlacing && ghostObject != null && currentBuildingData != null)
+        {
+            Vector3 center = new Vector3(ghostObject.transform.position.x, 0.5f, ghostObject.transform.position.z);
+            int2 effectiveSize = GetRotatedSize(currentBuildingData.size, currentRotation);
+
+            Vector3 size = new Vector3(effectiveSize.x - 0.1f, 1f, effectiveSize.y - 0.1f);
+
+            Matrix4x4 oldMatrix = Gizmos.matrix;
+
+            // 1. Draw Footprint Box (Red)
+            Gizmos.color = Color.red;
+            Gizmos.matrix = Matrix4x4.TRS(center, ghostObject.transform.rotation, Vector3.one);
+            Gizmos.DrawWireCube(Vector3.zero, size);
+
+            // 2. Draw Entrance Box (Blue)
+            if (ghostEntrance != null)
+            {
+                Gizmos.color = Color.blue;
+                Vector3 entPos = ghostEntrance.position;
+                entPos.y = 0.5f;
+
+                Gizmos.matrix = Matrix4x4.TRS(entPos, Quaternion.identity, Vector3.one);
+                Gizmos.DrawWireCube(Vector3.zero, new Vector3(1f, 1f, 1f));
+            }
+
+            Gizmos.matrix = oldMatrix;
         }
     }
 }

@@ -8,13 +8,13 @@ public class WaveManager : MonoBehaviour
 {
     [Header("Wave Settings")]
     public int currentWave = 0;
-    public float preparationTime = 20f; // Time between waves
+    public float preparationTime = 20f;
     public int baseEnemyCount = 50;
     public int enemiesAddedPerWave = 25;
 
     [Header("Spawning")]
     public float spawnRadius = 25f;
-    public float timeBetweenSpawns = 0.05f; // Delay between spawning each enemy
+    public float timeBetweenSpawns = 0.05f;
 
     [Header("UI References (Optional)")]
     public TMPro.TextMeshProUGUI waveText;
@@ -30,59 +30,52 @@ public class WaveManager : MonoBehaviour
 
     private void Start()
     {
-        // Delay initialization by one frame to ensure ECS baking is complete
         StartCoroutine(InitializeWaveManager());
     }
 
-    private System.Collections.IEnumerator InitializeWaveManager()
+    private IEnumerator InitializeWaveManager()
     {
-        // Wait for the end of the frame to ensure ECS baking is 100% complete
         yield return new WaitForEndOfFrame();
 
         entityManager = World.DefaultGameObjectInjectionWorld.EntityManager;
 
-        enemyQuery = entityManager.CreateEntityQuery(typeof(EnemyTag));
+        enemyQuery = entityManager.CreateEntityQuery(typeof(EnemyFaction));
 
-        // Try to find the prefab
-        var prefabQuery = entityManager.CreateEntityQuery(typeof(EnemyTag), typeof(Prefab));
+        // 1. Try to find the Enemy Prefab (with the Prefab component)
+        var prefabQuery = entityManager.CreateEntityQuery(typeof(EnemyFaction), typeof(Prefab));
         var prefabs = prefabQuery.ToEntityArray(Unity.Collections.Allocator.Temp);
 
         if (prefabs.Length > 0)
         {
             enemyPrefabEntity = prefabs[0];
-            Debug.Log("✅ Found Enemy Prefab with 'Prefab' component.");
+            Debug.Log("✅ WaveManager found Enemy Prefab (with Prefab component)!");
+            StartPreparationPhase();
         }
         else
         {
-            // Fallback: Just find ANY entity with the EnemyTag
-            var fallbackQuery = entityManager.CreateEntityQuery(typeof(EnemyTag));
+            // 2. Fallback: Just look for the EnemyFaction tag
+            var fallbackQuery = entityManager.CreateEntityQuery(typeof(EnemyFaction));
             var fallbackEntities = fallbackQuery.ToEntityArray(Unity.Collections.Allocator.Temp);
 
             if (fallbackEntities.Length > 0)
             {
                 enemyPrefabEntity = fallbackEntities[0];
-                Debug.Log("⚠️ Found Enemy Entity, but no 'Prefab' component. Using it anyway.");
+                Debug.Log("⚠️ WaveManager found Enemy Entity, but no 'Prefab' component. Using it anyway.");
+                StartPreparationPhase();
             }
             else
             {
-                Debug.LogError("❌ COULD NOT FIND ANY ENEMY ENTITIES AT ALL. Check your SubScene.");
+                Debug.LogError("❌ ECS Error: No Enemy Entity found at all! Check for compile errors or missing EnemyFaction tag.");
             }
             fallbackEntities.Dispose();
         }
-
         prefabs.Dispose();
-
-        if (enemyPrefabEntity != Entity.Null)
-        {
-            StartPreparationPhase();
-        }
     }
 
     private void Update()
     {
         if (enemyPrefabEntity == Entity.Null) return;
 
-        // 1. Handle Preparation Phase
         if (isPreparing)
         {
             prepTimer -= Time.deltaTime;
@@ -95,21 +88,24 @@ public class WaveManager : MonoBehaviour
             }
         }
 
-        // 2. Check if wave is cleared (Only if we aren't preparing and aren't currently spawning)
         if (!isPreparing && !isSpawning && currentWave > 0)
         {
+            // Count how many enemies are left
             int enemiesRemaining = enemyQuery.CalculateEntityCount();
 
             if (statusText != null) statusText.text = $"Enemies Remaining: {enemiesRemaining}";
 
             if (enemiesRemaining == 0)
             {
+                currentWave++;
+
+                // Win condition
                 if (currentWave > 10)
                 {
                     GameManager.TriggerVictory();
                     return;
                 }
-                currentWave++;
+
                 StartPreparationPhase();
             }
         }
@@ -134,10 +130,8 @@ public class WaveManager : MonoBehaviour
 
         for (int i = 0; i < enemyCount; i++)
         {
-            // Spawn Entity
             Entity newEnemy = entityManager.Instantiate(enemyPrefabEntity);
 
-            // Random position on the edge of the map
             float angle = UnityEngine.Random.Range(0f, math.PI2);
             float distance = UnityEngine.Random.Range(spawnRadius * 0.9f, spawnRadius);
             float3 spawnPos = new float3(math.cos(angle) * distance, 0f, math.sin(angle) * distance);
@@ -149,7 +143,6 @@ public class WaveManager : MonoBehaviour
                 Scale = 1f
             });
 
-            // Wait a small amount of time before spawning the next one to create a "pouring in" effect
             yield return new WaitForSeconds(timeBetweenSpawns);
         }
 

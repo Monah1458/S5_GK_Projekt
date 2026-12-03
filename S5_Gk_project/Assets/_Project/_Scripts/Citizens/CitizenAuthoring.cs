@@ -28,5 +28,8 @@ public class CitizenBaker : Baker<CitizenAuthoring>
             CurrentLoad = 0,
             GatherTimer = 0f
         });
+
+        AddComponent<PathRequest>(entity);
+        AddBuffer<PathWaypoint>(entity);
     }
 }

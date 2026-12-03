@@ -27,7 +27,7 @@ public class Soldier : MonoBehaviour
         entityManager = World.DefaultGameObjectInjectionWorld.EntityManager;
 
         // Cache the query for performance (don't create it every frame)
-        enemyQuery = entityManager.CreateEntityQuery(typeof(EnemyData), typeof(LocalTransform));
+       // enemyQuery = entityManager.CreateEntityQuery(typeof(EnemyData), typeof(LocalTransform));
 
         // Setup a simple laser line for shooting
         lineRenderer = gameObject.AddComponent<LineRenderer>();
@@ -120,12 +120,12 @@ public class Soldier : MonoBehaviour
     private void ShootEnemy(Vector3 enemyPos)
     {
         // Deal damage
-        EnemyData data = entityManager.GetComponentData<EnemyData>(targetEnemy);
-        data.Health -= damage;
-        entityManager.SetComponentData(targetEnemy, data);
+        //EnemyData data = entityManager.GetComponentData<EnemyData>(targetEnemy);
+        //data.Health -= damage;
+        //entityManager.SetComponentData(targetEnemy, data);
 
-        // Show laser
-        StartCoroutine(ShowLaser(enemyPos));
+        //// Show laser
+        //StartCoroutine(ShowLaser(enemyPos));
     }
 
     private System.Collections.IEnumerator ShowLaser(Vector3 targetPos)
